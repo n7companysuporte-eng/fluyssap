@@ -1,0 +1,165 @@
+<script>
+const STORAGE_USERS="fluy_users";
+const STORAGE_SESSION="fluy_logged";
+
+let users=JSON.parse(localStorage.getItem(STORAGE_USERS))||{};
+let currentUser=localStorage.getItem(STORAGE_SESSION);
+let chart=null;
+
+/* UI */
+function showRegister(){loginBox.classList.add("hidden");registerBox.classList.remove("hidden")}
+function showLogin(){registerBox.classList.add("hidden");loginBox.classList.remove("hidden")}
+
+/* AUTH */
+function register(){
+  const u=regUser.value.trim(),p=regPass.value.trim();
+  if(!u||!p) return alert("Preencha tudo");
+  if(users[u]) return alert("Usuário já existe");
+  users[u]={pass:p,data:[],limit:0};
+  persist(); alert("Conta criada"); showLogin();
+}
+
+function login(){
+  const u=loginUser.value.trim(),p=loginPass.value.trim();
+  if(!users[u]||users[u].pass!==p) return alert("Dados inválidos");
+  currentUser=u;
+  localStorage.setItem(STORAGE_SESSION,u);
+  startApp();
+}
+
+function logout(){
+  localStorage.removeItem(STORAGE_SESSION);
+  location.reload();
+}
+
+/* CORE */
+function startApp(){
+  loginBox.classList.add("hidden");
+  registerBox.classList.add("hidden");
+  app.classList.remove("hidden");
+  month.value=new Date().toISOString().slice(0,7);
+  render();
+}
+
+function addItem(type){
+  const value=type==="income"?+incomeValue.value:+expenseValue.value;
+  const cat=type==="income"?incomeCat.value:expenseCat.value;
+  if(!value) return;
+  users[currentUser].data.push({
+    type,value,cat,
+    month:month.value,
+    date:new Date().toISOString()
+  });
+  persist(); render();
+}
+
+function saveLimit(){
+  users[currentUser].limit=+limit.value;
+  persist(); render();
+}
+
+function persist(){
+  localStorage.setItem(STORAGE_USERS,JSON.stringify(users));
+}
+
+/* IA — Sugestão de limite */
+function suggestLimit(data){
+  const expensesByMonth={};
+  data.filter(i=>i.type==="expense").forEach(i=>{
+    expensesByMonth[i.month]=(expensesByMonth[i.month]||0)+i.value;
+  });
+  const values=Object.values(expensesByMonth);
+  if(!values.length) return 0;
+  return Math.round((values.reduce((a,b)=>a+b,0)/values.length)*1.2);
+}
+
+/* REMOVER ITEM (último da categoria no mês) */
+function removeLastByCategory(category){
+  const u=users[currentUser];
+  const idx=[...u.data].reverse().findIndex(
+    i=>i.cat===category && i.month===month.value
+  );
+  if(idx===-1) return;
+
+  if(confirm(`Remover último lançamento de "${category}"?`)){
+    u.data.splice(u.data.length-1-idx,1);
+    persist();
+    render();
+  }
+}
+
+/* RENDER */
+function render(){
+  const u=users[currentUser];
+  let income=0,expense=0,cats={};
+
+  const monthData=u.data.filter(i=>i.month===month.value);
+  monthData.forEach(i=>{
+    if(i.type==="income") income+=i.value;
+    else{
+      expense+=i.value;
+      cats[i.cat]=(cats[i.cat]||0)+i.value;
+    }
+  });
+
+  balance.innerText=(income-expense).toFixed(2);
+
+  if(!u.limit){
+    const s=suggestLimit(u.data);
+    if(s>0){u.limit=s;persist();}
+  }
+
+  limit.value=u.limit||"";
+  limitUse.innerText=u.limit
+    ?Math.min(100,(expense/u.limit*100).toFixed(0))+"%"
+    :"0%";
+
+  if(chart) chart.destroy();
+  chart=new Chart(document.getElementById("chart"),{
+    type:"pie",
+    data:{
+      labels:Object.keys(cats),
+      datasets:[{
+        data:Object.values(cats),
+        backgroundColor:["#16a34a","#22c55e","#4ade80","#facc15","#fde047","#65a30d","#15803d"]
+      }]
+    }
+  });
+
+  categorySummary.innerHTML="";
+  let maxCat="",maxVal=0;
+
+  Object.entries(cats).forEach(([c,v])=>{
+    if(v>maxVal){maxVal=v;maxCat=c}
+    categorySummary.innerHTML+=`
+      <li onclick="removeLastByCategory('${c}')"
+          class="flex justify-between bg-gray-100 rounded-lg p-2 cursor-pointer hover:bg-gray-200">
+        <span>${c}</span>
+        <strong>R$ ${v.toFixed(2)}</strong>
+      </li>`;
+  });
+
+  if(maxCat){
+    categorySummary.innerHTML+=`
+      <li class="bg-white border rounded-lg p-2">
+        🧠 Insight: <strong>${maxCat}</strong> é sua maior despesa do mês
+      </li>`;
+  }
+
+  if(income-expense>0){
+    categorySummary.innerHTML+=`
+      <li class="bg-white border rounded-lg p-2 text-green-600">
+        ✅ Você fechou o mês no positivo
+      </li>`;
+  }
+
+  if(u.limit && expense/u.limit>0.8){
+    categorySummary.innerHTML+=`
+      <li class="bg-white border rounded-lg p-2 text-red-600">
+        ⚠️ Atenção: limite quase estourado
+      </li>`;
+  }
+}
+
+if(currentUser&&users[currentUser]) startApp();
+</script>
